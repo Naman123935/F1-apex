@@ -1,13 +1,3 @@
----
-title: F1 APEX
-emoji: 🏎️
-colorFrom: red
-colorTo: gray
-sdk: docker
-app_port: 7860
-pinned: false
----
-
 # F1 APEX — Explainable Machine Learning Pit Wall
 
 **F1 APEX** is an end-to-end, leak-free Machine Learning & Interactive Pit-Wall Telemetry platform for Formula 1 race prediction, tyre degradation & pit-window optimization, and qualifying-to-race sector intelligence.

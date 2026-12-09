@@ -12,7 +12,7 @@ WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PORT=7860
+    PORT=8000
 
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
@@ -22,8 +22,6 @@ COPY models/ ./models/
 COPY data/processed/ ./data/processed/
 COPY reports/ ./reports/
 COPY --from=frontend-builder /build/app/dist ./app/dist
-RUN chmod -R a+rX /app
 
-EXPOSE 7860
-CMD ["sh", "-c", "uvicorn src.api.server:app --host 0.0.0.0 --port ${PORT:-7860}"]
-
+EXPOSE 8000
+CMD ["sh", "-c", "uvicorn src.api.server:app --host 0.0.0.0 --port ${PORT:-8000}"]
