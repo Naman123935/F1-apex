@@ -1,3 +1,13 @@
+---
+title: F1 APEX
+emoji: 🏎️
+colorFrom: red
+colorTo: gray
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # F1 APEX — Explainable Machine Learning Pit Wall
 
 **F1 APEX** is an end-to-end, leak-free Machine Learning & Interactive Pit-Wall Telemetry platform for Formula 1 race prediction, tyre degradation & pit-window optimization, and qualifying-to-race sector intelligence.
@@ -80,3 +90,4 @@ Open **http://127.0.0.1:8000/** in your browser.
 ## Cloud Deployment (Docker)
 
 GitHub Pages serves static assets only and cannot run the Python ML inference backend. To deploy **F1 APEX** live online, connect this GitHub repository to any Docker-compatible host (**Render**, **Hugging Face Spaces**, or **Railway**) using the included `Dockerfile`.
+
