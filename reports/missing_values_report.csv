@@ -1,0 +1,5 @@
+table,column,missing_rows,missing_pct
+drivers,nationality,14,1.59
+drivers,url,14,1.59
+qualifying,q2,22,0.19
+qualifying,q3,46,0.41

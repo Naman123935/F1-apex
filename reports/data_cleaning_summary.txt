@@ -1,0 +1,27 @@
+F1 APEX — DATA CLEANING REPORT (RAW -> PROCESSED/CLEANED)
+========================================================================
+Total raw tables cleaned: 17
+Total raw rows:           754,466
+Total clean rows:         753,108
+Total rows dropped:       1,358
+Raw '\N' sentinels fixed: 162,783 -> Remaining: 0
+Clean exact duplicates:   0
+
+                table  raw_rows  clean_rows  rows_removed  raw_backslash_n  clean_backslash_n                                                                                 issues_fixed
+              seasons        77          77             0                0                  0                                                                     Typed year, deduplicated
+               status       141         141             0                0                  0                                                                 Typed statusId, trimmed text
+             circuits        78          78             0                0                  0                                              Validated lat/lng bounds, typed numeric columns
+              drivers       879         879             0             1601                  0                                 Converted \N codes/numbers to null, uppercase codes, ISO dob
+         constructors       214         214             0                0                  0                                                            Typed constructorId, trimmed text
+                races      1165        1165             0            11451                  0                        Converted 11,451 \N sprint/fp strings to null, ISO dates, FK verified
+              results     27590       27499            91           124270                  0 Converted 124,270 \N to null, typed numerics, removed 91 shared-drive (raceId,driverId) dups
+           qualifying     11298       11298             0            12290                  0                  Converted 12,290 \N to null, parsed q1/q2/q3 seconds, verified bounds & FKs
+       sprint_results       590         571            19              145                  0                                            Converted \N to null, typed numerics, FK verified
+     practice_results      1901        1901             0                0                  0                               Standardized session casing, parsed bestLapTime_s, FK verified
+     driver_standings     35718       35710             8                0                  0                                           Typed numerics, verified non-negative points & FKs
+constructor_standings     13807       13807             0                0                  0                                           Typed numerics, verified non-negative points & FKs
+  constructor_results     13041       13041             0            13020                  0                                              Converted 13,020 \N status to null, FK verified
+            lap_times    632937      632251           686                0                  0                         Removed 686 extreme >10min red-flag/corrupted laps, added lap_time_s
+            pit_stops     12783       12234           549                1                  0                                   Removed 0ms and >3min red-flag pit holds, typed duration_s
+          tire_stints      2208        2203             5                5                  0                               Removed 5 \N compound rows, standardized casing & stint bounds
+              weather        39          39             0                0                  0                                         Validated physical weather bounds & boolean rainfall

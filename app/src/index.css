@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+:root {
+  --bg-asphalt: #0b0c0e;
+  --bg-panel: #13151a;
+  --bg-elevated: #1a1d24;
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --ink-primary: #f3f4f6;
+  --ink-muted: #8e95a2;
+  --fia-red: #e10600;
+  --tyre-soft: #e10600;
+  --tyre-medium: #f5a623;
+  --tyre-hard: #e5e7eb;
+  --telemetry-teal: #00d2be;
+  --font-display: "Barlow Condensed", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+html {
+  background-color: var(--bg-asphalt);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  scroll-padding-top: 88px;
+}
+
+section[id] {
+  scroll-margin-top: 88px;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Precision CAD telemetry grid backdrop (no neon gradients) */
+.pitwall-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.panel-surface {
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-hairline);
+}
+
+.isolated-widget {
+  contain: layout paint;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Custom precision range slider */
+input[type="range"].telemetry-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  background: #252932;
+  border-radius: 2px;
+  outline: none;
+}
+
+input[type="range"].telemetry-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  background: #e10600;
+  border: 1px solid #ffffff;
+  cursor: pointer;
+}
+
+/* Respect reduced motion opt-in */
+.pulse-dot {
+  opacity: 0.9;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pulse-dot {
+    animation: livePulse 2s ease-in-out infinite;
+  }
+}
+
+@keyframes livePulse {
+  0%,
+  100% {
+    opacity: 0.95;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
