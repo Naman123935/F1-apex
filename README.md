@@ -83,11 +83,4 @@ cd ..
 ```bash
 uvicorn src.api.server:app --host 127.0.0.1 --port 8000
 ```
-Open **http://127.0.0.1:8000/** in your browser.
-
----
-
-## Cloud Deployment (Docker)
-
-GitHub Pages serves static assets only and cannot run the Python ML inference backend. To deploy **F1 APEX** live online, connect this GitHub repository to any Docker-compatible host (**Render**, **Hugging Face Spaces**, or **Railway**) using the included `Dockerfile`.
 
