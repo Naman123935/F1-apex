@@ -98,3 +98,67 @@ input[type="range"].telemetry-slider::-webkit-slider-thumb {
   }
 }
 
+
+.pitwall-grid-bg{background:#101114;color:#f3f2ef}
+.studio-nav{position:fixed;inset:0 0 auto;z-index:50;display:flex;align-items:center;gap:1.5vw;padding:16px 4vw;background:#101114ed;backdrop-filter:blur(18px);border-bottom:1px solid #ffffff1a;font-size:12px}
+.studio-nav nav{display:flex;gap:1.55vw;flex:1;color:#aaaeb5}
+.studio-nav button{white-space:nowrap;transition:color .2s}
+.studio-nav button:hover,.studio-nav [aria-current]{color:#ff6749}
+.studio-nav select{min-width:0;width:17vw;background:#212225;padding:10px;border-radius:6px;text-overflow:ellipsis}
+.wordmark{font:italic 800 30px/1 var(--font-display);letter-spacing:-.04em}
+.wordmark span,.garage h1 span{color:#ff502f}
+.garage{padding:110px 4vw 30px;background:radial-gradient(ellipse at 37% 52%,#48505a 0,#22262b 37%,#111215 73%);min-height:96svh;border-bottom:1px solid #ffffff20}
+.garage-head,.inspection{display:flex;justify-content:space-between;align-items:center;max-width:1760px;margin:auto}
+.garage small,.garage-head p{font:500 11px var(--font-mono);text-transform:uppercase;letter-spacing:.14em;color:#c0c2c6}
+.garage h1{font:700 clamp(58px,7.2vw,124px)/1 var(--font-display);letter-spacing:-.045em;margin-top:8px}
+.viewport{flex:1;min-width:0;height:clamp(430px,64vh,840px);cursor:grab}
+.viewport:active{cursor:grabbing}
+.inspector{width:280px;padding:24px 0 24px 24px;border-left:1px solid #ffffff29}
+.inspector h2{font:600 35px/1.1 var(--font-display);margin:10px 0}
+.inspector p{color:#b8bdc5;font-size:13px;line-height:1.6;min-height:66px}
+.systems button{width:100%;padding:11px 0;border-top:1px solid #ffffff24;text-align:left;font-size:13px;transition:padding .2s,color .2s}
+.systems button:after{content:"+";float:right}
+.systems button[aria-pressed=true]{padding-left:8px;color:#ff785b}
+.systems button[aria-pressed=true]:after{content:"−"}
+.model-actions{display:flex;gap:10px;margin-top:16px}
+.model-actions button{font-size:12px;border:1px solid #ffffff35;border-radius:30px;padding:10px 16px}
+.model-actions button:first-child{background:#f5f2ee;color:#191919}
+main section:not(.garage) h2{letter-spacing:-.035em;text-transform:none}
+main section:not(.garage) .panel-surface{background:#1a1b1f;border:1px solid #ffffff16;border-radius:14px}
+main section:not(.garage) button{transition:background .2s,color .2s,border-color .2s}
+main section:not(.garage) button:hover{border-color:#ff7759}
+main section:not(.garage) select{border-radius:6px;background-color:#22242a}
+button{cursor:pointer}
+@media(max-width:1080px){
+.studio-nav{flex-wrap:wrap;gap:12px;padding:10px 4vw}
+.studio-nav nav{order:5;flex-basis:100%;overflow:auto;gap:22px;padding-bottom:4px}
+.studio-nav select{flex:1}
+.garage{padding-top:124px}
+}
+@media(max-width:800px){
+.garage-head p{display:none}.inspection{display:block}.viewport{height:clamp(235px,63vw,420px)}
+.inspector{width:auto;border:0;padding:0}.inspector p{min-height:48px}.systems{display:grid;grid-template-columns:1fr 1fr;gap:0 20px}
+.studio-nav{font-size:11px}.wordmark{font-size:24px}
+}
+@media(prefers-reduced-motion:no-preference){
+.garage-head,.inspector{animation:arrive .7s ease-out both}
+@keyframes arrive{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+}
+.engine-controls{display:grid;gap:16px;margin-bottom:18px;font-size:13px}
+.engine-controls button{text-align:left;color:#ff886e}
+.engine-controls label{display:grid;gap:8px}
+.engine-controls select{padding:10px;color:white;border:1px solid #ffffff29}
+.engine-controls input{width:100%;accent-color:#ff5836}
+.export-render{margin-top:20px;font:500 12px var(--font-mono);color:#c4cbd2}
+.export-render:hover{color:white}
+.viewport{position:relative}
+.viewport>p{position:absolute;top:45%;left:12%;font-size:14px}
+.model-credit{font:11px/1.5 var(--font-mono);color:#aaa;padding-top:14px}
+.model-credit a{text-decoration:underline}
+.model-stage{flex:1;min-width:0}
+.lens-controls{display:flex;justify-content:center;gap:4px;margin:4px 0 18px}
+.lens-controls button{min-width:42px;padding:9px 13px;background:#171a1ee6;border:1px solid #ffffff24;border-radius:8px;font:500 13px var(--font-mono)}
+.lens-controls button:hover{color:#ff8569;background:#23282f}
+.engine-controls select{width:100%;min-width:0}
+.engine-controls label{grid-template-columns:minmax(0,1fr)}
+@media(max-width:800px){.model-stage .viewport{height:clamp(300px,66vw,470px)}}

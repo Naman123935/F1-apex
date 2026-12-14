@@ -15,7 +15,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 PROC_DIR = os.path.join("data", "processed")
 MODEL_DIR = "models"
 
-SECTOR_CAT_COLS = ["circuitId"]
+SECTOR_CAT_COLS = ["circuitId", "constructorId"]
 SECTOR_NUM_COLS = [
     "s1_gap_pct",
     "s2_gap_pct",

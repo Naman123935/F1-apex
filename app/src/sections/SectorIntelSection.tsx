@@ -62,7 +62,7 @@ export function SectorIntelSection({
           <div className="text-xs font-mono-num uppercase tracking-[0.2em] text-[#00D2BE]">
             {isFan
               ? "03 // Circuit Map, Car Speed & Strengths"
-              : "03 // Saturday Sectors → Sunday Pace (R² = 0.699)"}
+              : "03 // Saturday Sectors → Sunday Pace (R² = 0.700)"}
           </div>
           <h2 className="mt-1 font-display text-4xl sm:text-5xl font-bold uppercase tracking-tight text-white">
             {isFan ? "Track Sectors & Speed Traps" : "Sector Intelligence & Speed Traps"}

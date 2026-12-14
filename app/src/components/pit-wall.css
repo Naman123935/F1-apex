@@ -1,0 +1,107 @@
+.pit-rail {
+  margin-top:var(--nav-height,76px);
+  overflow-anchor:none;
+  background:#090b0d;
+}
+.pit-stage {
+  position:sticky;
+  top:var(--nav-height);
+  height:calc(100svh - var(--nav-height));
+  overflow:clip;
+  background:#06080a;
+}
+.pit-channel {
+  position:absolute;
+  inset:0;
+  display:grid;
+  grid-template:minmax(0,1fr)/minmax(0,1fr);
+  backface-visibility:hidden;
+}
+.pit-channel:first-child {padding:0;background:#101114}
+.pit-channel:not(:first-child) {visibility:hidden}
+.pit-channel[inert] {pointer-events:none}
+.pit-screen {overflow:clip;position:relative;min-height:0}
+.pit-feed {display:flow-root}
+.pit-stage .garage {
+  min-height:calc(100svh - var(--nav-height));
+  padding:clamp(15px,3vh,42px) 4vw 12px;
+}
+.pit-stage .garage h1 {font-size:clamp(44px,8vh,100px)}
+.scroll-cue {
+  display:inline-block;
+  margin-left:20px;
+  font:500 11px var(--font-mono);
+  color:#ff846a;
+  letter-spacing:.05em;
+}
+.pit-stage .model-credit {padding-top:6px;font-size:10px}
+@media(min-width:801px){
+  .pit-stage .viewport {height:clamp(320px,calc(100svh - var(--nav-height) - 24vh - 62px),940px)}
+  .pit-stage .inspector {padding-block:6px}
+  .pit-stage .systems button {padding-block:clamp(5px,1vh,13px)}
+  .pit-stage .inspector p {min-height:48px}
+  .pit-stage .engine-controls {gap:9px}
+  .pit-stage .export-render {margin-top:10px}
+}
+
+
+.pit-channel:not(:first-child){background:radial-gradient(ellipse at top left,#19232f,#090b0e 68%)}
+.pit-channel:not(:first-child) .pit-feed>section:not(#weekend){min-height:var(--stage-height);padding-block:clamp(22px,5vh,76px)}
+.pit-channel[data-channel="strategy-lab"]{background:radial-gradient(ellipse at top right,#312218,#0d0d10 65%)}
+.pit-channel[data-channel="sector-intel"]{background:radial-gradient(ellipse at top left,#0a302f,#090d11 65%)}
+.pit-channel[data-channel="apex-sim"]{background:radial-gradient(ellipse at top,#321517,#0c0c11 65%)}
+.pit-channel .pit-screen .panel-surface{border-radius:7px;background:#161b22cc;border-color:#ffffff1c}
+.transition-art{position:absolute;inset:0;pointer-events:none;width:100%;height:100%;z-index:3}
+@media(max-width:800px){
+  .pit-stage .model-stage .viewport {height:clamp(240px,36svh,420px)}
+  .pit-stage .garage small,.scroll-cue {font-size:9px;letter-spacing:.02em}
+  .scroll-cue {margin-left:10px}
+  .pit-stage .systems button {padding-block:6px}
+  .pit-stage .systems[hidden] {display:none}
+}
+@media(prefers-reduced-motion:reduce){.scroll-cue{display:none}}
+.tour-status {display:none}
+.on-tour .tour-status {
+  position:absolute;
+  left:50%;bottom:5%;
+  transform:translateX(-50%);
+  display:flex;align-items:center;gap:18px;
+  font:500 12px var(--font-mono);
+  white-space:nowrap;
+  border:1px solid #ffffff28;
+  background:#101217ed;
+  padding:12px 18px;border-radius:6px;
+}
+.tour-status output {display:inline-block;width:4ch;color:#ff7759;text-align:right}
+.tour-status button {border-left:1px solid #ffffff30;padding-left:16px}
+.tour-status button:hover {color:#ff7759}
+
+.pit-stage .viewport canvas {width:100%;height:100%;display:block}
+.on-tour .viewport {position:static;cursor:default}
+.on-tour .viewport canvas {
+  position:absolute;top:0;left:0;
+  height:calc(100svh - var(--nav-height));
+  pointer-events:none;
+}
+.on-tour :is(.garage-head,.inspector,.lens-controls,.model-credit){
+  opacity:var(--details);pointer-events:none;animation:none;
+}
+.on-tour .tour-status {opacity:var(--hud)}
+.on-tour .pit-feed {position:relative}
+.on-tour .garage {background:radial-gradient(ellipse at 50% 50%,#333e4a,#101217 72%)}
+@media(min-width:680px) and (max-width:800px){
+  .pit-stage .inspection {display:flex}
+  .pit-stage .inspector {width:210px;padding:0 0 0 10px}
+  .pit-stage .systems:not([hidden]) {display:block}
+  .pit-stage .inspector h2 {font-size:27px}
+  .pit-stage .inspector p {font-size:12px;min-height:42px}
+  .pit-stage .model-stage .viewport {height:clamp(300px,54svh,580px)}
+  .pit-stage .model-actions button {padding:8px 11px}
+  .pit-stage .engine-controls {gap:8px}
+  .pit-stage .export-render {margin-top:8px}
+  .pit-signal {display:flex}
+}
+@media(max-width:679px){
+  .on-tour .tour-status {gap:9px;padding:10px 7px;font-size:10px;bottom:13%}
+  .tour-status button {padding-left:8px}
+}

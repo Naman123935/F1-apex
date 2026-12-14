@@ -1,3 +1,7 @@
+import {flushSync} from "react-dom";
+import { PitWall } from "./components/PitWall";
+import { RaceStory } from "./sections/RaceStory";
+import { UpcomingRace } from "./sections/UpcomingRace";
 import { useCallback, useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
@@ -22,9 +26,8 @@ import type {
 
 gsap.registerPlugin(ScrollTrigger);
 
-const SECTION_IDS = ["hero", "grid-shap", "strategy-lab", "sector-intel", "apex-sim", "audit-lab"] as const;
-
 export function App() {
+  const separation=useRef(0);
   const lenisRef = useRef<Lenis | null>(null);
   const progressRef = useRef<HTMLDivElement | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
@@ -98,9 +101,11 @@ export function App() {
 
     if (!prefersReduced) {
       lenis = new Lenis({
-        duration: 1.0,
+        duration: 1.12,
+        wheelMultiplier: .76,
         easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
         smoothWheel: true,
+        allowNestedScroll: true,
       });
       lenisRef.current = lenis;
 
@@ -136,33 +141,6 @@ export function App() {
     return undefined;
   }, []);
 
-  // Reliable active-section tracking using IntersectionObserver + ScrollTrigger refresh on content changes
-  useEffect(() => {
-    ScrollTrigger.refresh();
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((e) => e.isIntersecting)
-          .sort((a, b) => Math.abs(a.boundingClientRect.top) - Math.abs(b.boundingClientRect.top));
-        if (visible.length > 0 && visible[0].target.id) {
-          setActiveSection(visible[0].target.id);
-        }
-      },
-      {
-        rootMargin: "-90px 0px -45% 0px",
-        threshold: [0.05, 0.25],
-      }
-    );
-
-    for (const id of SECTION_IDS) {
-      const el = document.getElementById(id);
-      if (el) observer.observe(el);
-    }
-
-    return () => observer.disconnect();
-  }, [predictions, strategy, sectors, audit, mode]);
-
   // Load initial races + audit summary
   useEffect(() => {
     let cancelled = false;
@@ -180,7 +158,8 @@ export function App() {
         setRaces(racesData);
         setAudit(auditData);
         if (racesData.length > 0) {
-          const preferred = racesData.find((r) => r.hasSectors) ?? racesData[0];
+          // Open on a weekend with both full lap histories and a circuit trace.
+          const preferred = racesData.find(r=>r.year===2025&&r.circuitId===14&&r.hasSectors) ?? racesData.find((r) => r.hasSectors) ?? racesData[0];
           setSelectedRaceId(preferred.raceId);
           setCurrentLap(Math.max(5, Math.round(preferred.totalLaps * 0.38)));
         }
@@ -291,19 +270,44 @@ export function App() {
     [selectedRaceId]
   );
 
-  const scrollToSection = useCallback((sectionId: string) => {
-    pitAudio.playTick();
-    setActiveSection(sectionId);
-    const el = document.getElementById(sectionId);
-    if (!el) return;
-    const header = document.querySelector("header");
-    const headerHeight = header ? header.getBoundingClientRect().height + 12 : 84;
-    const targetTop = Math.max(0, window.scrollY + el.getBoundingClientRect().top - headerHeight);
+  const finishTransition=useCallback((top:number,immediate=false)=>{
+    if(immediate)lenisRef.current?.resize();
+    if(lenisRef.current)lenisRef.current.scrollTo(top,{
+      duration:.95,easing:t=>t*t*(3-2*t),immediate
+    });
+    else window.scrollTo({top,behavior:"instant"});
+  },[]);
 
+  // Cancel any pending smooth scroll as soon as a lap begins.
+  const lockDrive = useCallback(()=>{
+    const root=document.documentElement;
+    const previous=root.style.overflowY;
+    const lenis=lenisRef.current;
+    const channel=document.querySelector<HTMLElement>('[data-channel="apex-sim"]');
+    const top=Number(channel?.dataset.destination??window.scrollY);
+    channel?.setAttribute("data-driving","");
+    lenis?.stop();
+    root.style.overflowY="hidden";
+    if(lenis)lenis.scrollTo(top,{immediate:true,force:true});
+    else window.scrollTo({top,behavior:"instant"});
+    channel?.dispatchEvent(new Event("apex:pin"));
+    return ()=>{
+      channel?.removeAttribute("data-driving");
+      root.style.overflowY=previous;
+      lenis?.start();
+    };
+  },[]);
+
+  const scrollToSection = useCallback((sectionId: string) => {
+    flushSync(()=>{window.dispatchEvent(new Event("apex:navigate"))});
+    pitAudio.playTick();
+    const el = document.querySelector<HTMLElement>(`[data-channel="${sectionId}"]`);
+    if (!el) return;
+    const targetTop = Number(el.dataset.destination ?? 0);
     if (lenisRef.current) {
       lenisRef.current.scrollTo(targetTop, { immediate: false });
     } else {
-      window.scrollTo({ top: targetTop, behavior: "smooth" });
+      window.scrollTo({ top: targetTop, behavior: "instant" });
     }
   }, []);
 
@@ -317,7 +321,7 @@ export function App() {
   }, []);
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-[#0B0C0E] pitwall-grid-bg text-[#F3F4F6]">
+    <div className="min-h-screen overflow-x-clip bg-[#0B0C0E] pitwall-grid-bg text-[#F3F4F6]">
       {/* Scroll progress indicator on compositor */}
       <div
         ref={progressRef}
@@ -355,12 +359,13 @@ export function App() {
       )}
 
       <main ref={mainRef}>
-        <HeroSection
-          selectedRace={selectedRace}
-          racesCount={races.length}
-          onStartExploring={() => scrollToSection("grid-shap")}
-          mode={mode}
-        />
+        <PitWall scrollToY={finishTransition} separation={separation} navigate={scrollToSection} onChange={setActiveSection}>
+        <HeroSection separation={separation} />
+        <section id="weekend">
+          {selectedRace && <RaceStory key={selectedRace.raceId} race={selectedRace}
+            active={activeSection==="weekend"}/>}
+          <UpcomingRace />
+        </section>
 
         <GridShapSection
           predictions={predictions}
@@ -405,9 +410,12 @@ export function App() {
           mode={mode}
         />
 
-        <ApexCanvasGame mode={mode} />
+        <ApexCanvasGame predictions={predictions?.raceId===selectedRaceId?predictions:null} lockDrive={lockDrive} key={selectedRaceId} active={activeSection==="apex-sim"} race={selectedRace}
+          strategy={strategy} currentAge={currentAge} currentCompound={currentCompound}
+          muted={muted} sectors={sectors} />
 
         <AuditSection audit={audit} mode={mode} />
+        </PitWall>
       </main>
 
       <footer className="border-t border-white/10 py-8 px-4 sm:px-6 mx-auto max-w-[1440px] flex flex-wrap items-center justify-between gap-4 text-xs font-mono-num text-[#8E95A2]">

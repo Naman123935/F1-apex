@@ -45,6 +45,8 @@ export interface GlobalImportanceRow {
 
 export interface RacePredictionResponse {
   raceId: number;
+  trainedThrough: number;
+  gridHits: number;
   podiumHits: number;
   baseFinishPos: number;
   globalImportance: GlobalImportanceRow[];

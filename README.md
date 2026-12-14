@@ -1,6 +1,8 @@
-# F1 APEX — Explainable Machine Learning Pit Wall
+# F1 APEX — Formula 1 race replay and strategy simulator
 
-**F1 APEX** is an end-to-end, leak-free Machine Learning & Interactive Pit-Wall Telemetry platform for Formula 1 race prediction, tyre degradation & pit-window optimization, and qualifying-to-race sector intelligence.
+Pick a Grand Prix and inspect the predicted podium. Reveal the finish to see whether the forecast beat a simple benchmark: picking the first three starters. Each replay trains on earlier seasons and explains individual predictions. The strategy simulator also compares one-stop and two-stop pit plans.
+
+**Try it with Docker:** Run `docker build -t f1-apex .` followed by `docker run --rm -p 8000:8000 f1-apex`. Open http://localhost:8000.
 
 ---
 
@@ -8,9 +10,9 @@
 
 | Module | Algorithm | Validation Protocol | Observed Performance |
 |---|---|---|---|
-| **Race Finish & Podium Predictor** | `XGBRegressor` | 2018–2026 Walk-Forward (`189` races) | **84.13%** (`>= 2/3` podiums) \| **91.02%** driver accuracy |
-| **Tyre Degradation Ensemble** | `VotingRegressor` (`HistGBR + XGB Huber + RF`) | 2023–2025 -> 2026 OOS (`16,743` green-flag laps across `70,789` OpenF1 laps) | **0.758 s/lap MAE** \| `R² = 0.2129` \| **85.38%** within `±1.5s` |
-| **Sector-to-Race Pace Predictor** | `VotingRegressor` (`Ridge + HuberRegressor`) | 2024–2025 -> 2026 OOS (`451` Quali -> Race pairs) | **0.587% MAE** \| `R² = 0.6990` \| **0.874 Spearman** |
+| **Race Finish & Podium Predictor** | `XGBRegressor` | 2018–2026 Walk-Forward (`189` races) | At least two podium drivers correct in 157/189 races; starting grid 154/189 |
+| **Tyre Degradation Ensemble** | `VotingRegressor` (`HistGBR + XGB Huber + RF`) | 2023–2025 -> 2026 OOS (`16,743` green-flag laps across `70,789` OpenF1 laps) | **0.7576 s/lap MAE** \| `R² = 0.2102` \| **85.26%** within `±1.5s` |
+| **Sector-to-Race Pace Predictor** | `VotingRegressor` (`Ridge + HuberRegressor`) | 2024–2025 -> 2026 OOS (`451` Quali -> Race pairs) | **0.5864% MAE** \| `R² = 0.7000` \| **0.872 Spearman** |
 
 Every prediction is paired with exact **TreeSHAP** (`models/race_model`, `models/tyre_model`) or analytical linear **SHAP** (`models/sector_model`) feature attributions.
 

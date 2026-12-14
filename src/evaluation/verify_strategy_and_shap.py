@@ -116,7 +116,7 @@ def run_verification():
     _, _, max_sec_err = s_exp.explain_rows(q_prof[q_prof["meeting_key"] == latest_mk])
     assert max_sec_err < 1e-10, f"Sector SHAP additivity failed: {max_sec_err}"
     h2h_sec = compare_driver_sectors(latest_mk, str(board.iloc[0]["name_acronym"]), str(board.iloc[1]["name_acronym"]))
-    assert len(h2h_sec) == 6
+    assert h2h_sec["metric"].nunique() == 8
 
     print("ALL VERIFICATION CHECKS PASSED!")
     print(f"  Podium TreeSHAP max additivity error: {max_podium_err:.2e}")

@@ -22,6 +22,7 @@ export function GridShapSection({
 }: GridShapSectionProps) {
   const [showAllGrid, setShowAllGrid] = useState(false);
 
+  const [revealedRace, setRevealedRace] = useState<number | null>(null);
   if (!predictions) {
     return (
       <section id="grid-shap" className="mx-auto max-w-[1440px] px-4 py-16 sm:px-6 border-b border-white/10">
@@ -34,6 +35,7 @@ export function GridShapSection({
     );
   }
 
+  const revealed = revealedRace === predictions.raceId;
   const isFan = mode === "fan";
   const top3 = predictions.grid.slice(0, 3);
   const selectedRow = predictions.grid.find((g) => g.driverId === selectedDriverId) ?? predictions.grid[0];
@@ -61,18 +63,17 @@ export function GridShapSection({
           </h2>
           {isFan && (
             <p className="mt-2 max-w-2xl text-sm text-[#A1A8B3]">
-              Our AI&apos;s predicted podium before lights out. Click any driver to see why they are favored.
+              This forecast trained on races through {predictions.trainedThrough}. Pick a driver to explore the forecast, then reveal the finish.
             </p>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <div className="panel-surface px-4 py-2 text-xs font-mono-num">
-            {isFan ? "PODIUM ACCURACY: " : "PODIUM HITS: "}
-            <span className={predictions.podiumHits >= 2 ? "text-[#00D2BE] font-bold" : "text-[#F5A623] font-bold"}>
-              {predictions.podiumHits} / 3 {isFan ? "On Podium" : ""}
-            </span>
-          </div>
+          <button className="panel-surface px-4 py-2 text-sm text-white" aria-pressed={revealed}
+            onClick={() => setRevealedRace(revealed ? null : predictions.raceId)}>
+            {revealed ? "Hide race result" : "Reveal race result"}
+          </button>
+          {revealed && <p aria-live="polite">Podium picks correct · Model {predictions.podiumHits}/3 · Starting grid {predictions.gridHits}/3</p>}
           {!isFan && (
             <div className="panel-surface px-4 py-2 text-xs font-mono-num text-[#8E95A2]">
               FIELD BASELINE: <span className="text-white">P{predictions.baseFinishPos.toFixed(2)}</span>
@@ -112,11 +113,11 @@ export function GridShapSection({
                 </span>
                 <span
                   className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono-num uppercase ${
-                    d.is_podium ? "bg-[#00D2BE]/15 text-[#00D2BE]" : "bg-white/5 text-[#8E95A2]"
+                    revealed && d.is_podium ? "bg-[#00D2BE]/15 text-[#00D2BE]" : "bg-white/5 text-[#8E95A2]"
                   }`}
                 >
-                  {d.is_podium && <CheckCircle2 className="h-3 w-3" />}
-                  {isFan ? `Finished P${d.actual_position}` : `Actual P${d.actual_position}`}
+                  {revealed && d.is_podium && <CheckCircle2 className="h-3 w-3" />}
+                  {!revealed ? "Finish hidden" : isFan ? `Finished P${d.actual_position}` : `Actual P${d.actual_position}`}
                 </span>
               </div>
 
@@ -243,8 +244,8 @@ export function GridShapSection({
                         </td>
                       )}
                       <td className="py-2.5 px-3 text-right font-mono-num">
-                        <span className={row.is_podium ? "text-[#00D2BE] font-bold" : "text-[#8E95A2]"}>
-                          P{row.actual_position}
+                        <span className={revealed && row.is_podium ? "text-[#00D2BE] font-bold" : "text-[#8E95A2]"}>
+                          {revealed ? `P${row.actual_position}` : "—"}
                         </span>
                       </td>
                     </tr>

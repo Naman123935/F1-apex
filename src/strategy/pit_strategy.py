@@ -135,8 +135,8 @@ def make_tyre_pipeline(avail_num_cols: list[str]) -> Pipeline:
                 "rf",
                 RandomForestRegressor(
                     n_estimators=120,
-                    max_depth=8,
-                    min_samples_leaf=20,
+                    max_depth=12,
+                    min_samples_leaf=10,
                     n_jobs=-1,
                     random_state=42,
                 ),

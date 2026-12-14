@@ -1,3 +1,4 @@
+from functools import lru_cache
 import json
 import os
 from typing import Optional
@@ -9,8 +10,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from src.api.race_story import router as story_router
+from src.api.upcoming import router as upcoming_router
 from src.evaluation.explainability import PodiumExplainer, TyreExplainer
-from src.models.train_ranker_model import impute_pre_race_features
+from src.models.train_ranker_model import FEATURE_COLS, impute_pre_race_features, make_podium_regressor
 from src.prediction.sector_intelligence import (
     SectorExplainer,
     analyze_weekend_sectors,
@@ -33,6 +36,8 @@ MODEL_DIR = "models"
 REPORT_DIR = "reports"
 
 app = FastAPI(title="F1 APEX Inference & Telemetry API", version="1.0.0")
+app.include_router(upcoming_router)
+app.include_router(story_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -160,6 +165,26 @@ def list_races(min_year: int = 2022):
     return items
 
 
+# A teammate's result can enter row-shifted constructor form within a race.
+REPLAY_FEATURES = [f for f in FEATURE_COLS if f not in
+                   {"constructor_avg_finish_last5", "constructor_podium_rate_last10"}]
+
+
+@lru_cache(maxsize=16)
+def replay_model(year: int):
+    history = store.pre_race_df
+    history = history[(history.year < year) & (history.grid > 0)]
+    modern = history[history.year >= 2010]
+    if not modern.empty:
+        history = modern
+    if history.empty:
+        raise HTTPException(404, "No earlier season available for replay")
+    train = impute_pre_race_features(history)
+    model = make_podium_regressor()
+    model.fit(train[REPLAY_FEATURES], -train.positionOrder)
+    return history, model, PodiumExplainer(model, REPLAY_FEATURES)
+
+
 @app.get("/api/race/{race_id}/predictions")
 def race_predictions(race_id: int):
     store.load()
@@ -167,14 +192,15 @@ def race_predictions(race_id: int):
     if race_df.empty:
         raise HTTPException(status_code=404, detail=f"Race {race_id} not found")
 
-    race_df = impute_pre_race_features(race_df, train_ref=store.train_ref)
-    feats = store.podium_bundle["features"]
-    raw_scores = store.podium_bundle["model"].predict(race_df[feats])
+    history, model, explainer = replay_model(int(race_df.year.iloc[0]))
+    race_df = impute_pre_race_features(race_df, train_ref=history)
+    feats = REPLAY_FEATURES
+    raw_scores = model.predict(race_df[feats])
     race_df["pred_finish"] = np.clip(-raw_scores, 1.0, 22.0).round(2)
     race_df["rank_score"] = raw_scores
     race_df["relative_share_pct"] = (_score_to_share(raw_scores) * 100.0).round(2)
 
-    shap_shifts, _ = store.podium_exp.explain_matrix(race_df)
+    shap_shifts, _ = explainer.explain_matrix(race_df)
     race_df = race_df.merge(store.drivers[["driverId", "code", "driver_name"]], on="driverId", how="left")
     race_df = race_df.merge(
         store.constructors[["constructorId", "name"]].rename(columns={"name": "constructor_name"}),
@@ -219,12 +245,14 @@ def race_predictions(race_id: int):
             }
         )
 
-    global_imp = _clean_records(store.podium_exp.global_importance(race_df).head(10))
+    global_imp = _clean_records(explainer.global_importance(race_df).head(10))
     pred_top3_hits = sum(r["is_podium"] for r in grid_rows[:3])
     return {
         "raceId": race_id,
+        "trainedThrough": int(history.year.max()),
+        "gridHits": int(race_df.nsmallest(3, "grid").is_podium.sum()),
         "podiumHits": int(pred_top3_hits),
-        "baseFinishPos": round(store.podium_exp.base_finish_pos, 3),
+        "baseFinishPos": round(explainer.base_finish_pos, 3),
         "globalImportance": global_imp,
         "grid": grid_rows,
     }
@@ -236,9 +264,10 @@ def driver_shap(race_id: int, driver_id: int):
     race_df = store.pre_race_df[(store.pre_race_df["raceId"] == race_id) & (store.pre_race_df["grid"] > 0)].copy()
     if race_df.empty:
         raise HTTPException(status_code=404, detail=f"Race {race_id} not found")
-    race_df = impute_pre_race_features(race_df, train_ref=store.train_ref)
+    history, model, explainer = replay_model(int(race_df.year.iloc[0]))
+    race_df = impute_pre_race_features(race_df, train_ref=history)
     try:
-        wf = store.podium_exp.explain_driver(race_df, driver_id)
+        wf = explainer.explain_driver(race_df, driver_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {
@@ -516,21 +545,21 @@ def audit_summary():
                 "name": "Race Finish & Podium Predictor",
                 "algorithm": "XGBRegressor",
                 "validation": "2018-2026 Walk-Forward (189 races)",
-                "headline": "84.13% (>=2/3 Podiums) | 91.02% Driver Acc",
+                "headline": "157/189 races with at least two correct podium picks",
                 "baseline": "81.48% Starting Grid Baseline",
             },
             {
                 "name": "OpenF1 Tyre Degradation Ensemble",
                 "algorithm": "VotingRegressor (HistGBR + XGB Huber + RF)",
                 "validation": "2023-2025 -> 2026 OOS (16,743 green-flag laps)",
-                "headline": "0.758 s/lap MAE | R² = 0.2129 | 85.38% <= ±1.5s",
+                "headline": "0.7576 s/lap MAE | R² = 0.2102 | 85.26% <= ±1.5s",
                 "baseline": "0.897 s/lap Dummy Mean (R² = -0.0013)",
             },
             {
                 "name": "Sector-to-Race Pace Predictor",
                 "algorithm": "VotingRegressor (Ridge + HuberRegressor)",
                 "validation": "2024-2025 -> 2026 OOS (451 Quali->Race pairs)",
-                "headline": "0.587% MAE | R² = 0.6990 | 0.874 Spearman",
+                "headline": "0.5864% MAE | R² = 0.7000 | 0.872 Spearman",
                 "baseline": "1.198% Dummy Mean (R² = -0.1421)",
             },
         ],

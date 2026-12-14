@@ -8,6 +8,7 @@ MODEL_PATH = os.path.join("models", "sector_model", "sector_pace_model.joblib")
 PROFILES_PATH = os.path.join(PROC_DIR, "sector_profiles.csv")
 
 SECTOR_FEATURE_LABELS = {
+    "constructorId": "Constructor Offset",
     "circuitId": "Circuit Offset",
     "s1_gap_pct": "Sector 1 Gap (%)",
     "s2_gap_pct": "Sector 2 Gap (%)",

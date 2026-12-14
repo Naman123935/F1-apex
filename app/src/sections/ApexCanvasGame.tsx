@@ -1,475 +1,372 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Pause, Play, RotateCcw, Wrench } from "lucide-react";
-import { pitAudio } from "../audio/pitAudio";
-import type { ViewMode } from "../components/Navbar";
+import {eventState,locate,predictedField,raceStep,recordings,standings,watchLap,type EventKind} from "../drive/grandPrix";
+import {useLayoutEffect,useEffect,useMemo,useRef,useState} from "react";
+import {ArrowLeft,ArrowRight,Camera,Pause,Play,RotateCcw} from "lucide-react";
+import {advice,advance,brakeWarning,circuit,delta,fmt,N,newLap,tyres,type Inputs,type Tyre} from "../drive/physics";
+import {buildWorld} from "../drive/world";
+import {engineSound} from "../drive/sound";
+import type {Circuit,Entry} from "./RaceReplay";
+import type {RacePredictionResponse,RaceMeta,SectorResponse,StrategyResponse} from "../types/telemetry";
+import "../drive/drive.css";
 
-type Compound = "SOFT" | "MEDIUM" | "HARD";
-
-interface GameObject {
-  id: number;
-  kind: "apex" | "traffic" | "drs";
-  lane: number; // -1 .. 1 continuous horizontal track coordinate
-  y: number;
-  collected?: boolean;
+type Props={predictions:RacePredictionResponse|null;lockDrive:()=>()=>void;active:boolean;race:RaceMeta|null;muted:boolean;strategy:StrategyResponse|null;
+  currentCompound:string;currentAge:number;sectors:SectorResponse|null};
+type Session={layout:Circuit;replay:Entry[];drivers:{id:number;stops:number[]}[]};
+type Mode="brief"|"grid"|"race"|"paused"|"finish";
+const empty=():Inputs=>({gas:false,brake:false,left:false,right:false});
+const keys:Record<string,keyof Inputs>={ShiftLeft:"boost",ShiftRight:"boost",KeyW:"gas",ArrowUp:"gas",KeyS:"brake",ArrowDown:"brake",KeyA:"left",ArrowLeft:"left",KeyD:"right",ArrowRight:"right"};
+const colour={SOFT:"#ff5348",MEDIUM:"#ffce48",HARD:"#ffffff"};
+const ratios=[0,90,130,165,202,240,274,307,350];
+function rev(v:number){
+  const gear=Math.max(1,ratios.findIndex(r=>r>=v*3.6));
+  return {gear,rpm:Math.round(Math.max(3800,12900*v*3.6/ratios[gear]))};
 }
 
-const COMPOUND_SPEC: Record<Compound, { grip: number; wearPerSec: number; color: string; maxSpeed: number }> = {
-  SOFT: { grip: 1.25, wearPerSec: 4.8, color: "#E10600", maxSpeed: 332 },
-  MEDIUM: { grip: 1.05, wearPerSec: 3.1, color: "#F5A623", maxSpeed: 324 },
-  HARD: { grip: 0.92, wearPerSec: 1.9, color: "#E5E7EB", maxSpeed: 318 },
-};
+export function ApexCanvasGame(props:Props){
+  const {active,race}=props;
+  const [session,setSession]=useState<Session>();
+  const [failed,setFailed]=useState(false);
+  useEffect(()=>{
+    if(!active||!race||session)return;
+    const abort=new AbortController();
+    setFailed(false);
+    fetch("/api/race/"+race.raceId+"/story",{signal:abort.signal})
+      .then(r=>{if(!r.ok)throw new Error();return r.json()})
+      .then(data=>{if(!data.layout?.points?.length)throw new Error();setSession(data)})
+      .catch(()=>{if(!abort.signal.aborted)setFailed(true)});
+    return ()=>abort.abort();
+  },[active,race,session]);
+  return <section id="apex-sim" className="drive">
+    {session&&race?<HotLap {...props} session={session} race={race}/>:
+      <div className="drive-message">{failed?"Circuit unavailable. Choose another Grand Prix.":"Preparing the circuit…"}</div>}
+  </section>;
+}
 
-export function ApexCanvasGame({ mode }: { mode: ViewMode }) {
-  const isFan = mode === "fan";
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const keysRef = useRef<Record<string, boolean>>({});
-
-  const [running, setRunning] = useState(false);
-  const [compound, setCompound] = useState<Compound>("SOFT");
-  const [hud, setHud] = useState({
-    lap: 1,
-    score: 0,
-    speedKph: 295,
-    tyreHealth: 100,
-    pitWindowOpen: false,
-    message: "Press START or Arrow Keys to drive. Hit cyan Apexes, dodge red traffic, press SPACE in Pit Window!",
-  });
-
-  const stateRef = useRef({
-    carX: 0, // -1 .. 1
-    speed: 295,
-    tyreHealth: 100,
-    compound: "SOFT" as Compound,
-    distance: 0,
-    lap: 1,
-    score: 0,
-    drsTimer: 0,
-    pitCooldown: 0,
-    objects: [] as GameObject[],
-    nextId: 1,
-    spawnTimer: 0,
-    roadOffset: 0,
-    msg: "Use Arrow Keys / WASD to steer. Hit Apex markers, avoid traffic, press SPACE in Pit Window.",
-  });
-
-  const resetGame = useCallback(() => {
-    stateRef.current = {
-      carX: 0,
-      speed: 295,
-      tyreHealth: 100,
-      compound: "SOFT",
-      distance: 0,
-      lap: 1,
-      score: 0,
-      drsTimer: 0,
-      pitCooldown: 0,
-      objects: [],
-      nextId: 1,
-      spawnTimer: 0,
-      roadOffset: 0,
-      msg: "Lights out! Hit cyan Apex zones and watch your tyre wear.",
-    };
-    setCompound("SOFT");
-    setHud({
-      lap: 1,
-      score: 0,
-      speedKph: 295,
-      tyreHealth: 100,
-      pitWindowOpen: false,
-      message: "Lights out! Hit cyan Apex zones and watch your tyre wear.",
-    });
-  }, []);
-
-  const triggerPitStop = useCallback((nextComp?: Compound) => {
-    const st = stateRef.current;
-    if (st.pitCooldown > 0) return;
-    const target: Compound = nextComp ?? (st.compound === "SOFT" ? "MEDIUM" : st.compound === "MEDIUM" ? "HARD" : "SOFT");
-    const inWindow = st.tyreHealth <= 55;
-    st.compound = target;
-    st.tyreHealth = 100;
-    st.pitCooldown = 2.0;
-    st.speed = 240;
-    if (inWindow) {
-      st.score += 350;
-      st.msg = `BOX BOX! 2.3s stop onto ${target} inside optimal window (+350 pts)`;
-      pitAudio.playPitStop();
-    } else {
-      st.score = Math.max(0, st.score - 50);
-      st.msg = `Early pit onto ${target} outside window (-50 pts pit loss)`;
-      pitAudio.playTick();
+function HotLap({predictions,lockDrive,active,race,session,muted,strategy,currentAge,currentCompound,sectors}:Props&{session:Session;race:RaceMeta}){
+  const {layout,replay}=session;
+  const rivals=useMemo(()=>replay.flatMap(d=>{
+    const best=Math.min(...d.laps.filter(ms=>ms>30000));
+    return isFinite(best)?[{name:d.name,code:d.code,time:best/1000,number:d.laps.indexOf(best)+1}]:[];
+  }),[replay]);
+  const [rivalIndex,pick]=useState(0);
+  const rival=rivals[rivalIndex];
+  const reference=rival?.time??90;
+  const track=useMemo(()=>circuit(layout.points,rivals[0]?.time??90,layout.circuitName),[layout,rivals]);
+  const [kind,chooseKind]=useState<EventKind>("Flying lap");
+  const gp=kind==="Grand Prix",watch=kind==="Driver replay";
+  const [practice,rehearse]=useState(false);
+  const [short,sprint]=useState(false);
+  const [duel,setDuel]=useState(false);
+  const [opponent,focusRival]=useState(0);
+  const [driver,follow]=useState(0);
+  const [rate,setRate]=useState(4);
+  const [nextTyre,prepare]=useState<Tyre>("HARD");
+  const laps=short?Math.min(5,race.totalLaps):race.totalLaps;
+  const loss=race.pitLossS>0?race.pitLossS:22;
+  const grid=predictions?.grid;
+  const target=grid?.[opponent];
+  const archive=useMemo(()=>recordings(replay,session.drivers??[],loss),[replay,session.drivers,loss]);
+  const focus=archive[driver];
+  const end=focus?.times.at(-1)??0;
+  const field=useMemo(()=>watch?archive:gp&&grid?predictedField(duel&&target?[target]:grid,laps,rivals[0]?.time??90,loss,track):[],
+    [watch,archive,gp,grid,duel,target,laps,rivals,loss,track]);
+  const event=useRef(eventState("MEDIUM"));
+  const [timing,report]=useState(()=>({...event.current}));
+  const [position,setPosition]=useState(1);
+  const [rivalPosition,setRivalPosition]=useState(1);
+  const [dots,mapField]=useState<number[]>([]);
+  const matching=sectors?.exactMatch&&sectors.year===race.year?sectors.trackLayout:null;
+  const gates=useMemo(()=>[(matching?.s1EndFrac||1/3)*N,(matching?.s2EndFrac||2/3)*N,N],[matching]);
+  const [mode,setMode]=useState<Mode>("brief");
+  const [ready,setReady]=useState(false);
+  const [error,setError]=useState(false);
+  const [onboard,setOnboard]=useState(false);
+  const [guide,showGuide]=useState(true);
+  const [tyre,select]=useState<Tyre>(tyres.find(t=>t===currentCompound)??"MEDIUM");
+  const [used,setUsed]=useState(false);
+  const [count,setCount]=useState(3);
+  const lap=useRef(newLap(track));
+  const [hud,display]=useState(()=>({...lap.current}));
+  const input=useRef(empty());
+  const canvas=useRef<HTMLCanvasElement>(null);
+  const world=useRef<ReturnType<typeof buildWorld>|null>(null);
+  const sound=useRef<ReturnType<typeof engineSound>|null>(null);
+  const countdown=useRef(3);
+  const mute=useRef(muted);mute.current=muted;
+  const recordKey="apex-lap-v3-"+race.raceId;
+  const [record,setRecord]=useState(()=>{try{return Number(localStorage.getItem(recordKey))||0}catch{return 0}});
+  const wear=useMemo(()=>{
+    const curve=strategy?.wearCurves.filter(r=>r.compound===tyre).sort((a,b)=>a.tyre_age-b.tyre_age);
+    if(!curve?.length)return null;
+    const nearest=curve.reduce((a,b)=>Math.abs(b.tyre_age-currentAge)<Math.abs(a.tyre_age-currentAge)?b:a);
+    return nearest.delta_s-curve[0].delta_s;
+  },[strategy,currentAge,tyre]);
+  const penalty=useRef(0);
+  function box(){
+    const state=event.current;
+    if(practice||!gp||state.remaining||state.completed>=laps-1)return;
+    if(!state.queued&&lap.current.u>=N+track.lane.start)return;
+    state.queued=state.queued?null:nextTyre;
+    report({...state});
+  }
+  function start(previewPit=false){
+    if(!ready)return;
+    if(!sound.current&&!mute.current&&typeof AudioContext!=="undefined"){
+      try{sound.current=engineSound()}catch{/* Audio may be unavailable. */}
     }
-    setCompound(target);
-  }, []);
-
-  // Keyboard listeners
-  useEffect(() => {
-    const onDown = (e: KeyboardEvent) => {
-      if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(e.key)) {
-        const activeTag = document.activeElement?.tagName;
-        if (activeTag !== "INPUT" && activeTag !== "SELECT") {
-          if (running) e.preventDefault();
-        }
+    rehearse(previewPit);
+    field.forEach(d=>{d.delay=0;d.kick=0});
+    event.current=eventState(tyre);
+    report({...event.current});setPosition(gp?field.length+1:1);mapField([]);
+    if(watch)setRate(4);
+    penalty.current=used?wear??0:0;
+    lap.current=newLap(track);input.current=empty();countdown.current=watch?0:3;
+    if(previewPit){
+      lap.current.u=N+track.lane.start;
+      event.current.queued=tyre==="HARD"?"MEDIUM":"HARD";
+      countdown.current=0;
+    }
+    display({...lap.current});setCount(3);setMode(watch||previewPit?"race":"grid");
+  }
+  function reset(){
+    rehearse(false);
+    event.current=eventState(tyre);report({...event.current});
+    lap.current=newLap(track);input.current=empty();display({...lap.current});setMode("brief");
+  }
+  useEffect(()=>()=>{
+    sound.current?.close();sound.current=null;
+    world.current?.dispose();world.current=null;
+  },[]);
+  useEffect(()=>{
+    if(!active||world.current||!canvas.current)return;
+    try{
+      world.current=buildWorld(canvas.current,track,ok=>{setReady(ok);setError(!ok)});
+    }catch{setError(true)}
+  },[active,track]);
+  const live=mode==="race"||mode==="grid";
+  useLayoutEffect(()=>{
+    if(!active||!live)return;
+    canvas.current?.focus({preventScroll:true});
+    return lockDrive();
+  },[active,live,lockDrive]);
+  useLayoutEffect(()=>{
+    function pause(){
+      input.current=empty();
+      setMode(m=>m==="race"||m==="grid"?"paused":m);
+    }
+    if(!active){pause();return}
+    function down(e:KeyboardEvent){
+      if(e.altKey||e.metaKey||e.ctrlKey)return;
+      const control=keys[e.code]??keys[e.key];
+      if(e.code==="KeyB"&&gp&&live&&!e.repeat){box();return}
+      if(control&&live&&!watch){
+        e.preventDefault();e.stopPropagation();
+        input.current[control]=true;
+        return;
       }
-      keysRef.current[e.key.toLowerCase()] = true;
-      if (e.key === " " && running) {
-        triggerPitStop();
+      if((e.target as HTMLElement)?.matches("input,select,textarea"))return;
+      if(e.code==="KeyC"&&!e.repeat)setOnboard(v=>!v);
+      if(e.code==="Escape"||e.code==="KeyP"){
+        if(!e.repeat)setMode(m=>m==="paused"?(countdown.current>0?"grid":"race"):m==="race"||m==="grid"?"paused":m);
+        return;
       }
+
+    }
+    const up=(e:KeyboardEvent)=>{const k=keys[e.code]??keys[e.key];if(k)input.current[k]=false};
+    window.addEventListener("apex:navigate",pause);
+    window.addEventListener("keydown",down,true);window.addEventListener("keyup",up,true);
+    window.addEventListener("blur",pause);document.addEventListener("visibilitychange",pause);
+    return ()=>{
+      window.removeEventListener("apex:navigate",pause);
+      window.removeEventListener("keydown",down,true);window.removeEventListener("keyup",up,true);
+      window.removeEventListener("blur",pause);document.removeEventListener("visibilitychange",pause);
     };
-    const onUp = (e: KeyboardEvent) => {
-      keysRef.current[e.key.toLowerCase()] = false;
-    };
-    window.addEventListener("keydown", onDown);
-    window.addEventListener("keyup", onUp);
-    return () => {
-      window.removeEventListener("keydown", onDown);
-      window.removeEventListener("keyup", onUp);
-    };
-  }, [running, triggerPitStop]);
-
-  // DPR-scaled 60fps Canvas Loop
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const resize = () => {
-      const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.max(300, Math.floor(rect.width * dpr));
-      canvas.height = Math.max(240, Math.floor(rect.height * dpr));
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    };
-    resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(canvas);
-
-    let rafId = 0;
-    let lastTs = performance.now();
-    let hudAccumulator = 0;
-
-    const drawFrame = (now: number) => {
-      const dt = Math.min(0.05, (now - lastTs) / 1000);
-      lastTs = now;
-
-      const w = canvas.getBoundingClientRect().width;
-      const h = canvas.getBoundingClientRect().height;
-      const st = stateRef.current;
-      const spec = COMPOUND_SPEC[st.compound];
-
-      if (running) {
-        const keys = keysRef.current;
-        const steerInput =
-          (keys["arrowright"] || keys["d"] ? 1 : 0) - (keys["arrowleft"] || keys["a"] ? 1 : 0);
-        const throttleInput =
-          (keys["arrowup"] || keys["w"] ? 1 : 0) - (keys["arrowdown"] || keys["s"] ? 1 : 0);
-
-        const wearFactor = 0.45 + 0.55 * (st.tyreHealth / 100);
-        st.carX = Math.max(-0.88, Math.min(0.88, st.carX + steerInput * 1.45 * spec.grip * wearFactor * dt));
-
-        const targetMax = spec.maxSpeed * (0.78 + 0.22 * (st.tyreHealth / 100)) + (st.drsTimer > 0 ? 22 : 0);
-        if (throttleInput > 0) {
-          st.speed = Math.min(targetMax, st.speed + 70 * dt);
-        } else if (throttleInput < 0) {
-          st.speed = Math.max(180, st.speed - 140 * dt);
-        } else {
-          st.speed += (targetMax * 0.9 - st.speed) * 1.5 * dt;
+  },[active,mode,gp,watch,nextTyre,laps,practice]);
+  useEffect(()=>{
+    if(!active||!ready)return;
+    let frame=0,previous=performance.now(),lastHud=0;
+    const racing=mode==="race"||mode==="grid";
+    const render=(now:number)=>{
+      let dt=Math.max(0,Math.min((now-previous)/1000,.15));
+      previous=now;
+      const s=lap.current;
+      if(mode==="grid"){
+        countdown.current=Math.max(0,countdown.current-dt);
+        setCount(Math.ceil(countdown.current));
+        if(countdown.current<=0)setMode("race");
+      }
+      const state=event.current;
+      if(practice&&state.phase!=="Service")dt*=2;
+      if(mode==="race"&&watch&&focus){
+        state.clock=Math.min(end,state.clock+dt*rate);
+        watchLap(track,focus,state.clock,s);
+        if(state.clock>=end)setMode("finish");
+      }else if(mode==="race"){
+        while(dt>0){
+          const step=Math.min(dt,1/120);dt-=step;
+          if(gp)raceStep(track,s,state,step,input.current,gates,laps,loss,practice?[]:field);
+          else advance(track,s,input.current,step,tyre,penalty.current,gates);
         }
-
-        st.drsTimer = Math.max(0, st.drsTimer - dt);
-        st.pitCooldown = Math.max(0, st.pitCooldown - dt);
-        st.tyreHealth = Math.max(0, st.tyreHealth - spec.wearPerSec * dt);
-        if (st.tyreHealth <= 0) {
-          st.speed = Math.min(st.speed, 195);
-          st.msg = "TYRE CLIFF! Press SPACE or click PIT NOW to change tyres!";
-        }
-
-        const scrollSpeedPx = (st.speed / 300) * 280;
-        st.roadOffset = (st.roadOffset + scrollSpeedPx * dt) % 48;
-        st.distance += st.speed * dt * 0.04;
-        const newLap = Math.floor(st.distance / 100) + 1;
-        if (newLap > st.lap) {
-          st.lap = newLap;
-          st.score += 100;
-        }
-
-        // Spawn apexes, DRS pads, and dirty-air traffic
-        st.spawnTimer += dt;
-        if (st.spawnTimer >= 0.72) {
-          st.spawnTimer = 0;
-          const r = Math.random();
-          const kind: GameObject["kind"] = r < 0.44 ? "apex" : r < 0.62 ? "drs" : "traffic";
-          const lane = (Math.random() * 1.5) - 0.75;
-          st.objects.push({ id: st.nextId++, kind, lane, y: -30 });
-        }
-
-        const carScreenX = w * 0.5 + st.carX * (w * 0.34);
-        const carScreenY = h - 56;
-
-        for (const obj of st.objects) {
-          obj.y += (obj.kind === "traffic" ? scrollSpeedPx * 0.72 : scrollSpeedPx) * dt;
-          if (!obj.collected) {
-            const objX = w * 0.5 + obj.lane * (w * 0.34);
-            const dx = Math.abs(objX - carScreenX);
-            const dy = Math.abs(obj.y - carScreenY);
-            if (dx < 26 && dy < 26) {
-              obj.collected = true;
-              if (obj.kind === "apex") {
-                st.score += 150;
-                st.msg = "APEX CLIPPED (+150 pts)";
-                pitAudio.playApex();
-              } else if (obj.kind === "drs") {
-                st.drsTimer = 2.2;
-                st.score += 120;
-                st.msg = "DRS ACTIVATED (+22 kph)";
-                pitAudio.playRadioChime();
-              } else if (obj.kind === "traffic") {
-                st.speed = Math.max(190, st.speed - 65);
-                st.tyreHealth = Math.max(0, st.tyreHealth - 8);
-                st.score = Math.max(0, st.score - 80);
-                st.msg = "DIRTY AIR CONTACT (-8% tyre, -80 pts)";
-                pitAudio.playWarning();
-              }
-            }
+        if(practice&&state.stops){reset();return}
+        if(s.u>=N){
+          display({...s});setMode("finish");input.current=empty();
+          const result=s.splits[2];
+          if(!gp&&(!record||result<record)){
+            setRecord(result);
+            try{localStorage.setItem(recordKey,String(result))}catch{/* private storage */}
           }
         }
-        st.objects = st.objects.filter((o) => o.y < h + 40 && !o.collected);
       }
-
-      // --- Render Circuit Track ---
-      ctx.fillStyle = "#0B0C0E";
-      ctx.fillRect(0, 0, w, h);
-
-      const trackLeft = w * 0.14;
-      const trackW = w * 0.72;
-      ctx.fillStyle = "#16181E";
-      ctx.fillRect(trackLeft, 0, trackW, h);
-
-      // FIA red/white kerbs along both edges
-      const kerbH = 24;
-      for (let y = -kerbH + (st.roadOffset % (kerbH * 2)); y < h; y += kerbH * 2) {
-        ctx.fillStyle = "#E10600";
-        ctx.fillRect(trackLeft - 8, y, 8, kerbH);
-        ctx.fillRect(trackLeft + trackW, y, 8, kerbH);
-        ctx.fillStyle = "#E5E7EB";
-        ctx.fillRect(trackLeft - 8, y + kerbH, 8, kerbH);
-        ctx.fillRect(trackLeft + trackW, y + kerbH, 8, kerbH);
-      }
-
-      // Dashed racing center line
-      ctx.strokeStyle = "rgba(255,255,255,0.14)";
-      ctx.lineWidth = 2;
-      ctx.setLineDash([20, 28]);
-      ctx.lineDashOffset = -st.roadOffset;
-      ctx.beginPath();
-      ctx.moveTo(w * 0.5, 0);
-      ctx.lineTo(w * 0.5, h);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Draw Objects
-      for (const obj of st.objects) {
-        const ox = w * 0.5 + obj.lane * (w * 0.34);
-        if (obj.kind === "apex") {
-          ctx.fillStyle = "rgba(0, 210, 190, 0.22)";
-          ctx.strokeStyle = "#00D2BE";
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(ox, obj.y, 13, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-        } else if (obj.kind === "drs") {
-          ctx.fillStyle = "rgba(245, 166, 35, 0.22)";
-          ctx.strokeStyle = "#F5A623";
-          ctx.lineWidth = 2;
-          ctx.fillRect(ox - 16, obj.y - 7, 32, 14);
-          ctx.strokeRect(ox - 16, obj.y - 7, 32, 14);
-        } else {
-          // Backmarker traffic car
-          ctx.fillStyle = "#E10600";
-          ctx.fillRect(ox - 10, obj.y - 17, 20, 34);
-          ctx.fillStyle = "#0B0C0E";
-          ctx.fillRect(ox - 5, obj.y - 6, 10, 12);
+      const finished=watch?state.clock>=end:s.u>=N;
+      const elapsed=watch?state.clock:state.elapsed;
+      const progress=watch?locate(focus,state.clock,track).distance:state.completed+(finished?0:s.u/N);
+      const table=!practice&&(gp||watch)?standings(field,track,elapsed,progress,watch?focus.id:-1,gp&&finished?state.elapsed+state.penalties:undefined):null;
+      if(racing&&(now-lastHud>50||finished)){
+        if(table||practice)report({...state});
+        if(table){
+          setPosition(table.position);
+          mapField(table.others.filter(p=>!p.finished).map(p=>p.u));
+          const rivalCar=table.others.find(p=>p.id===target?.driverId);
+          if(rivalCar)setRivalPosition(1+Number(progress>rivalCar.distance||(finished&&state.elapsed+state.penalties<rivalCar.end))+table.others.filter(p=>p.distance>rivalCar.distance||
+            (p.distance===rivalCar.distance&&p.end<rivalCar.end)).length);
         }
+        lastHud=now;display({...s,splits:[...s.splits]});
+        sound.current?.update(rev(s.v).rpm,watch?s.v>30:input.current.gas,!mute.current&&!state.remaining&&(!watch||rate>0&&s.v>0));
       }
-
-      // Draw Player F1 Car
-      const cx = w * 0.5 + st.carX * (w * 0.34);
-      const cy = h - 56;
-      // Front wing
-      ctx.fillStyle = spec.color;
-      ctx.fillRect(cx - 16, cy - 22, 32, 6);
-      // Chassis
-      ctx.fillStyle = "#F3F4F6";
-      ctx.fillRect(cx - 8, cy - 18, 16, 34);
-      // Rear wing
-      ctx.fillStyle = "#E10600";
-      ctx.fillRect(cx - 13, cy + 14, 26, 6);
-      // Tyres (4 corners)
-      ctx.fillStyle = "#0B0C0E";
-      ctx.strokeStyle = spec.color;
-      ctx.lineWidth = 2;
-      for (const [wx, wy] of [[-14, -13], [8, -13], [-14, 4], [8, 4]]) {
-        ctx.fillRect(cx + wx, cy + wy, 6, 10);
-        ctx.strokeRect(cx + wx, cy + wy, 6, 10);
-      }
-
-      hudAccumulator += dt;
-      if (hudAccumulator >= 0.08) {
-        hudAccumulator = 0;
-        setHud({
-          lap: st.lap,
-          score: st.score,
-          speedKph: Math.round(st.speed),
-          tyreHealth: Math.round(st.tyreHealth),
-          pitWindowOpen: st.tyreHealth <= 55,
-          message: st.msg,
-        });
-      }
-
-      if (running) {
-        rafId = requestAnimationFrame(drawFrame);
-      }
+      world.current?.draw(s,reference,!watch&&input.current.brake,guide&&!watch,mode==="brief",onboard,
+        mode==="brief"?undefined:practice?[]:table?.others,gp);
+      if(racing&&!finished)frame=requestAnimationFrame(render);
     };
-
-    rafId = requestAnimationFrame(drawFrame);
-    return () => {
-      cancelAnimationFrame(rafId);
-      ro.disconnect();
-    };
-  }, [running]);
-
-  return (
-    <section id="apex-sim" className="reveal-section mx-auto max-w-[1440px] px-4 py-16 sm:px-6 border-b border-white/10">
-      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
-        <div>
-          <div className="text-xs font-mono-num uppercase tracking-[0.2em] text-[#E10600]">
-            {isFan
-              ? "04 // Interactive Undercut & Pit Mini-Game"
-              : "04 // Interactive Pit-Wall Track Sim (HTML5 Canvas + Howler.js)"}
+    frame=requestAnimationFrame(render);
+    const resize=new ResizeObserver(()=>{
+      if(!racing){cancelAnimationFrame(frame);frame=requestAnimationFrame(render)}
+    });
+    resize.observe(canvas.current!);
+    return ()=>{cancelAnimationFrame(frame);resize.disconnect();sound.current?.update(0,false,false)};
+  },[active,mode,ready,reference,track,guide,tyre,gates,record,onboard,watch,gp,laps,loss,field,focus,end,rate,target,practice]);
+  const rubber=gp?timing.compound:tyre;
+  const viewing=watch&&focus?locate(focus,timing.clock,track):null;
+  const lapNo=Math.min(laps,timing.completed+1);
+  const score=hud.time+hud.penalty;
+  const gap=score-reference*track.ref(hud.u);
+  const cue=advice(track,hud);
+  const warning=guide&&cue==="PUSH"?brakeWarning(track,hud):0;
+  const point=layout.points[Math.floor(hud.u/N*layout.points.length)%layout.points.length];
+  const {gear,rpm}=rev(hud.v);
+  const differences=hud.splits.map((s,i)=>s-(hud.splits[i-1]??0)-reference*(track.ref(gates[i])-track.ref(gates[i-1]??0)));
+  const worst=differences.indexOf(Math.max(...differences))+1;
+  return <>
+    <canvas tabIndex={-1} style={{outline:"none"}} ref={canvas} aria-label="3D racing on the selected race circuit" />
+    {mode==="brief"?<div className="drive-intro">
+      <div className="drive-card">
+        <div className="drive-camera formats">{(["Flying lap","Grand Prix","Driver replay"] as const).map(item=>
+          <button key={item} aria-pressed={kind===item} onClick={()=>chooseKind(item)}>{item}</button>)}</div>
+        <h2>{layout.circuitName}</h2>
+        {gp?<><p className="fine">Rolling start · {laps} laps · {loss.toFixed(1)}s base pit loss<br/>Predicted pace · Contact damage · {track.lane.session?"OpenF1 pit route":"Estimated pit route"}</p>
+          {target?<label>Opponent
+            <select value={opponent} onChange={e=>focusRival(+e.target.value)}>{grid?.map((d,i)=><option key={d.driverId} value={i}>{d.driver_name} · Predicted P{d.pred_rank}</option>)}</select>
+          </label>:<p>Predictions unavailable for this race.</p>}
+          <div className="choices">
+            <label><input type="checkbox" checked={short} onChange={e=>sprint(e.target.checked)}/> 5-lap sprint</label>
+            <label><input type="checkbox" checked={duel} onChange={e=>setDuel(e.target.checked)}/> Head-to-head only</label>
           </div>
-          <h2 className="mt-1 font-display text-4xl sm:text-5xl font-bold uppercase tracking-tight text-white">
-            Apex &amp; Pit-Window Run
-          </h2>
+        </>:watch?<><p className="fine">Recorded lap times · Simulated movement and speed · Shared Ferrari model</p>
+          {focus?<label>Follow driver<select value={driver} onChange={e=>follow(+e.target.value)}>{archive.map((d,i)=>
+            <option key={d.id} value={i}>{d.name} · {d.times.length-1} laps</option>)}</select></label>:<p>No recorded laps available.</p>}
+        </>:<>
+        <p>{rival?"Beat a recorded race lap. Follow the line, brake on red and accelerate on green.":"Set a personal best. Brake on red and accelerate on green."}</p>
+        {rival&&<label>Reference driver
+          <select value={rivalIndex} onChange={e=>pick(Number(e.target.value))}>{rivals.map((r,i)=><option key={r.name} value={i}>{r.name} · {fmt(r.time)}</option>)}</select>
+        </label>}
+        </>}
+        {!watch&&<><div className="rubber">{tyres.map(t=><button key={t} aria-pressed={tyre===t} style={{color:colour[t]}} onClick={()=>select(t)}>{t}</button>)}</div>
+        <div className="choices">
+          <label><input type="checkbox" checked={guide} onChange={e=>showGuide(e.target.checked)}/> Racing line</label>
+          {!gp&&wear!==null&&<label title={"Strategy wear estimate "+delta(wear)+" s vs fresh"}><input type="checkbox" checked={used} onChange={e=>setUsed(e.target.checked)}/> Strategy tyres · {currentAge} laps</label>}
         </div>
-
-        {/* Controls */}
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              pitAudio.playTick();
-              setRunning((r) => !r);
-            }}
-            className="inline-flex items-center gap-1.5 bg-[#E10600] hover:bg-[#c50500] text-white font-mono-num text-xs uppercase px-4 py-2 cursor-pointer"
-          >
-            {running ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-            {running ? "Pause" : "Start Run"}
-          </button>
-          <button
-            type="button"
-            onClick={() => triggerPitStop()}
-            className={`inline-flex items-center gap-1.5 border font-mono-num text-xs uppercase px-4 py-2 cursor-pointer ${
-              hud.pitWindowOpen
-                ? "border-[#00D2BE] bg-[#00D2BE]/20 text-[#00D2BE]"
-                : "border-white/15 bg-[#13151A] text-white"
-            }`}
-          >
-            <Wrench className="h-3.5 w-3.5" /> Pit Now (Space)
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setRunning(false);
-              resetGame();
-            }}
-            className="inline-flex items-center gap-1.5 border border-white/15 bg-[#13151A] hover:bg-white/10 text-[#A1A8B3] font-mono-num text-xs uppercase px-3 py-2 cursor-pointer"
-          >
-            <RotateCcw className="h-3.5 w-3.5" /> Reset
-          </button>
-        </div>
+        </>}
+        <div className="drive-camera">{["Chase","Onboard"].map((v,i)=><button key={v} aria-pressed={onboard===!!i} onClick={()=>setOnboard(!!i)}>{v}</button>)}</div>
+        <button className="launch" disabled={!ready||(gp&&!target)||(watch&&!focus)} onClick={()=>start()}><Play size={16} fill="currentColor"/>{error?"3D load failed":ready?gp?"Start race":watch?"Watch race":"Start flying lap":"Loading Ferrari…"}</button>
+        {gp&&<button className="setup" disabled={!ready} onClick={()=>start(true)}>Preview pit stop</button>}
+        {!watch&&<p className="fine">↑ ↓ pedals · ← → steer · WASD · P pause<br/>Shift boost · C camera · Braking recharges boost<br/>{gp?"B request pit stop · Assisted steering":"Assisted steering · Simulated grip and ghost"}</p>}
       </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-8 min-w-0 panel-surface p-3 isolated-widget">
-          <canvas
-            ref={canvasRef}
-            className="w-full h-[340px] sm:h-[380px] block bg-[#0B0C0E]"
-            aria-label="F1 Apex driving and pit stop mini-game"
-          />
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-xs font-mono-num">
-            <span className="text-[#00D2BE]">{hud.message}</span>
-            <span className="text-[#8E95A2]">Controls: Arrow Keys / WASD + Space to Pit</span>
-          </div>
-        </div>
-
-        {/* Live Telemetry HUD */}
-        <div className="lg:col-span-4 min-w-0 panel-surface p-5 flex flex-col justify-between gap-4">
-          <div>
-            <div className="text-[10px] font-mono-num uppercase tracking-widest text-[#8E95A2]">
-              Live Car Telemetry
-            </div>
-            <div className="mt-3 grid grid-cols-2 gap-3 font-mono-num">
-              <div className="bg-[#1A1D24] p-3 border border-white/5">
-                <div className="text-[10px] text-[#8E95A2]">SCORE</div>
-                <div className="text-2xl font-bold text-white">{hud.score}</div>
-              </div>
-              <div className="bg-[#1A1D24] p-3 border border-white/5">
-                <div className="text-[10px] text-[#8E95A2]">SPEED</div>
-                <div className="text-2xl font-bold text-[#00D2BE]">{hud.speedKph} kph</div>
-              </div>
-              <div className="bg-[#1A1D24] p-3 border border-white/5">
-                <div className="text-[10px] text-[#8E95A2]">LAP</div>
-                <div className="text-xl font-bold text-white">L{String(hud.lap).padStart(2, "0")}</div>
-              </div>
-              <div className="bg-[#1A1D24] p-3 border border-white/5">
-                <div className="text-[10px] text-[#8E95A2]">COMPOUND</div>
-                <div className="text-xl font-bold" style={{ color: COMPOUND_SPEC[compound].color }}>
-                  {compound}
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-4">
-              <div className="flex justify-between text-xs font-mono-num mb-1.5">
-                <span className="text-[#8E95A2]">TYRE LIFE</span>
-                <span className={hud.tyreHealth <= 35 ? "text-[#E10600] font-bold" : "text-white"}>
-                  {hud.tyreHealth}% {hud.pitWindowOpen ? "// PIT WINDOW OPEN" : ""}
-                </span>
-              </div>
-              <div className="h-2 w-full bg-[#1E222B]">
-                <div
-                  className="h-full transition-all"
-                  style={{
-                    width: `${hud.tyreHealth}%`,
-                    backgroundColor: hud.tyreHealth <= 30 ? "#E10600" : hud.tyreHealth <= 55 ? "#F5A623" : "#00D2BE",
-                  }}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-3 border-t border-white/10">
-            <div className="text-[10px] font-mono-num uppercase text-[#8E95A2] mb-2">
-              Quick Compound Pit Switch
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              {(["SOFT", "MEDIUM", "HARD"] as const).map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => triggerPitStop(c)}
-                  className="border border-white/15 bg-[#1A1D24] hover:border-white/40 py-2 font-mono-num text-xs font-bold cursor-pointer"
-                  style={{ color: COMPOUND_SPEC[c].color }}
-                >
-                  PIT &rarr; {c[0]}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
+    </div>:<>
+      <div className="drive-bar">
+        {practice?<div><small>PIT REHEARSAL · {timing.phase==="Service"?"1×":"2×"}</small><strong>{layout.circuitName}</strong></div>:gp?<><div><small>LAP {lapNo} / {laps}</small><strong>P{position} / {field.length+1}</strong></div>
+          <div><small>{target?.code} P{rivalPosition} · {timing.stops} STOPS</small><strong>{fmt(timing.elapsed+timing.penalties+hud.penalty*(mode==="finish"?0:1))}</strong></div></>:
+        viewing?<><div><small>{focus.code} · LAP {viewing.lap} / {focus.times.length-1}</small><strong>{fmt(timing.clock)}</strong></div>
+          <div><small>{viewing.pit?"IN PIT":"EST. POSITION"}</small><strong>P{position}</strong></div></>:<>
+        <div><small>{layout.circuitName} / S{Math.min(3,hud.splits.length+1)}</small><strong>{fmt(score)}</strong></div>
+        <div><small>{rival?rival.code+" · LAP "+rival.number:"SIM TARGET"} / {fmt(reference)}</small>
+          <strong style={{color:gap>0?"#ff907e":"#75f3cd"}}>{delta(gap)}</strong></div>
+        </>}
+        {live&&<button aria-label="Switch camera" aria-pressed={onboard} onClick={()=>setOnboard(v=>!v)}><Camera size={18}/></button>}
+        {live&&<button aria-label="Pause lap" onClick={()=>{input.current=empty();setMode("paused")}}><Pause size={18}/></button>}
       </div>
-    </section>
-  );
+      {live&&<>
+        {!practice&&<svg className="drive-map" viewBox={`0 0 ${layout.viewBoxWidth} ${layout.viewBoxHeight}`}>
+          <polygon points={layout.points.join(" ")} fill="none" stroke="#0b1019" strokeWidth="25"/>
+          <polygon points={layout.points.join(" ")} fill="none" stroke="white" strokeWidth="11"/>
+          {dots.map((u,i)=>{const p=layout.points[Math.floor(u/N*layout.points.length)%layout.points.length];return <circle key={i} cx={p[0]} cy={p[1]} r="15" fill="#ffc452" stroke="#10151a" strokeWidth="4"/>})}
+          <circle cx={point[0]} cy={point[1]} r="27" fill="#ff4837" stroke="white" strokeWidth="8"/>
+        </svg>}
+        {gp&&!practice&&<div className="pit-plan">
+          <small style={{color:colour[rubber]}}>{rubber} · {Math.round(timing.wear*100)}% WORN</small>
+          <div className="wear-strip"><i style={{width:100*(1-timing.wear)+"%"}}/></div>
+          <small style={{color:hud.damage>.35?"#ff7252":"#d6e0eb"}}>Damage {Math.round(hud.damage*100)}%</small>
+          {lapNo<laps&&!timing.remaining?<><div className="rubber">{tyres.map(t=><button key={t} aria-label={"Fit "+t} disabled={!!timing.queued} aria-pressed={nextTyre===t} style={{color:colour[t]}} onClick={()=>prepare(t)}>{t[0]}</button>)}</div>
+          <button className="box-call" onClick={box} disabled={hud.u>=N+track.lane.start}>{hud.u>=N+track.lane.start?"Entry passed":timing.queued?"Cancel · "+timing.queued:"Box this lap · B"}</button></>:<small>{timing.remaining?timing.phase:"Final lap"}</small>}
+        </div>}
+        {watch?<div className="broadcast">
+          <div><b>{focus.code} · {Math.round(hud.v*3.6)} km/h</b>
+            {[0,1,4,16,64].map(n=><button aria-pressed={rate===n} key={n} onClick={()=>setRate(n)}>{n?n+"×":"Hold"}</button>)}</div>
+          <input type="range" min={0} max={end} step={.001} aria-label="Race time" value={timing.clock} onChange={e=>{event.current.clock=end-Number(e.target.value)<.002?end:Number(e.target.value);report({...event.current})}}/>
+          <small>Lap-time reconstruction · {focus.stops.length?"Pit laps "+focus.stops.join(", "):"No recorded stops"}</small>
+        </div>:timing.remaining>0?<div className="pit-status"><small>{timing.phase} · {timing.queued}</small>
+          <strong>{timing.phase==="Service"?"Tyres"+(hud.damage?" + repairs":""):Math.round(hud.v*3.6)+" km/h"} · {timing.remaining.toFixed(1)}s</strong>
+          <progress max={timing.timing?.total} value={(timing.timing?.total??0)-timing.remaining}/></div>:<>
+        {mode==="grid"?<div className="countdown"><b>{count}</b><small>HOLD THROTTLE</small></div>:
+          <div className={"cue "+(warning?"LIFT":cue)}>{hud.dirty?"REJOIN · +1s":warning?"BRAKE IN "+warning+" m":cue}</div>}
+        {hud.impact>0&&<div className="contact-flash" style={{opacity:hud.impact*1.7}}/>}
+        <div className="tach">
+          <small style={{color:colour[rubber]}}>{rubber} {Math.round(hud.temperature)}°C · {hud.penalty?"+ "+hud.penalty+"s":"CLEAN"}</small>
+          <strong>{Math.round(hud.v*3.6)} <i>KM/H</i> <b>{gear}</b></strong>
+          <div><span style={{width:rpm/130+"%"}}/></div>
+        </div>
+        <button className="deploy" aria-label="Hold for boost" data-active={hud.deploying}
+          onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);input.current.boost=true}}
+          onLostPointerCapture={()=>input.current.boost=false} onPointerUp={()=>input.current.boost=false} onPointerCancel={()=>input.current.boost=false}>
+          <span style={{width:hud.charge+"%"}}/><b>{hud.deploying?"DEPLOY":hud.pitch>.5?"REGEN":"BOOST"} {Math.round(hud.charge)}%</b>
+        </button>
+        <div className="pedals">{(["left","right","brake","gas"] as const).map(k=>
+          <button key={k} aria-label={k} onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);input.current[k]=true}}
+            onLostPointerCapture={()=>input.current[k]=false} onPointerUp={()=>input.current[k]=false} onPointerCancel={()=>input.current[k]=false}>
+            {k==="left"?<ArrowLeft/>:k==="right"?<ArrowRight/>:k.toUpperCase()}
+          </button>)}</div>
+        </>}
+      </>}
+      {!live&&<div className="drive-overlay"><div className="drive-card">
+        <small>{layout.circuitName} / {watch?focus.code:rubber}</small>
+        <h2>{mode==="paused"?"Paused":gp?"Finished P"+position:watch?focus.result:gap<=0?"Target beaten":"Lap complete"}</h2>
+        {mode==="finish"&&gp&&<>
+          <p>{laps} laps · {fmt(timing.elapsed+timing.penalties)} · {timing.stops} stops · {hud.contacts} contacts</p>
+          <p>Best lap {fmt(timing.best)} · {timing.penalties}s penalties</p>
+          <div className="classification">{[...field.map(r=>({code:r.code,time:r.times.at(-1)!+(r.delay??0)})),{code:"YOU",time:timing.elapsed+timing.penalties}].sort((a,b)=>a.time-b.time).map((d,i)=>
+            <div className="split-row" key={i} style={{color:d.code==="YOU"?"#55ffd2":"white"}}><span>P{i+1} · {d.code}</span>{fmt(d.time)}</div>)}</div>
+        </>}
+        {mode==="finish"&&watch&&<p>{focus.name} · {focus.times.length-1} timed laps · {fmt(end)}<br/>Fastest lap {fmt(Math.min(...focus.times.slice(1).map((t,i)=>t-focus.times[i])))}</p>}
+        {mode==="finish"&&!gp&&!watch&&<>
+          <p>Lap {fmt(score)} · Best {fmt(record)} · {hud.penalty}s in penalties</p>
+          {hud.splits.map((s,i)=>{
+            const split=s-(hud.splits[i-1]??0);
+            const diff=differences[i];
+            return <div key={i} className="split-row"><b>S{i+1}</b><span>{fmt(split)}</span><strong style={{color:diff>0?"#ff907e":"#75f3cd"}}>{delta(diff)}s</strong></div>
+          })}
+          <div className="drive-stats"><span>{Math.round(hud.peak*3.6)} km/h<small>Peak speed</small></span><span>{hud.brakingTime.toFixed(1)} s<small>Braking</small></span><span>{hud.boostTime.toFixed(1)} s<small>Boost</small></span></div>
+          <p className="fine">{hud.off>0?"You spent "+hud.off.toFixed(1)+"s off track. Brake earlier to avoid penalties.":differences[worst-1]>0?"You lost the most time in S"+worst+". "+(hud.charge>25?"Use spare boost on corner exits.":"Try a later apex for a faster exit."):"Ahead in every sector. Try another reference driver."} Sector targets are simulated.</p>
+        </>}
+        <button className="launch" onClick={()=>mode==="paused"?setMode(countdown.current>0?"grid":"race"):start()}>{mode==="paused"?"Resume":watch?"Replay again":"Race again"}</button>
+        <button className="setup" onClick={reset}><RotateCcw size={14}/> Back to setup</button>
+      </div></div>}
+    </>}
+  </>;
 }
-
