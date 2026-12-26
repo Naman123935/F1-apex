@@ -2,7 +2,8 @@
 
 Pick a Grand Prix and inspect the predicted podium. Reveal the finish to see whether the forecast beat a simple benchmark: picking the first three starters. Each replay trains on earlier seasons and explains individual predictions. The strategy simulator also compares one-stop and two-stop pit plans.
 
-**Try it with Docker:** Run `docker build -t f1-apex .` followed by `docker run --rm -p 8000:8000 f1-apex`. Open http://localhost:8000.
+# Deplayed on Vercel :
+https://f1-apex-one.vercel.app/
 
 ---
 
