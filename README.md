@@ -2,7 +2,7 @@
 
 Pick a Grand Prix and inspect the predicted podium. Reveal the finish to see whether the forecast beat a simple benchmark: picking the first three starters. Each replay trains on earlier seasons and explains individual predictions. The strategy simulator also compares one-stop and two-stop pit plans.
 
-# Deplayed on Vercel :
+# Deployed on Vercel :
 https://f1-apex-one.vercel.app/
 
 ---
